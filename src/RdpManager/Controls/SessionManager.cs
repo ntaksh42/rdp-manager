@@ -96,6 +96,9 @@ public sealed class SessionManager
     /// <summary>タブの開閉でセッション数が変わったときに通知（ステータスバー表示用）。</summary>
     public event Action? SessionsChanged;
 
+    /// <summary>復元対象の状態（開いているタブ・並び・ペイン分割・境界位置）が変わったときに通知（自動保存用）。</summary>
+    public event Action? LayoutStateChanged;
+
     /// <summary>セッションからリモート通知を受信したとき（通知元タブ, タブタイトル, 通知内容）。</summary>
     public event Action<TabItem, string, Services.RemoteNotification>? SessionNotification;
 
@@ -277,6 +280,7 @@ public sealed class SessionManager
         _dragging = null;
         // ドラッグ確定時はリサイズデバウンス(400ms)を待たずにリモート解像度を即時反映する
         ApplyResizeToAll();
+        LayoutStateChanged?.Invoke();
     }
 
     /// <summary>分割構成が変わった後に呼ぶ。配置・枠を更新し、レイアウト確定後に全セッションの解像度を即時反映する。</summary>
@@ -285,6 +289,7 @@ public sealed class SessionManager
         Relayout();
         foreach (var pane in _panes.Values) UpdatePaneChrome(pane);
         _canvas.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(ApplyResizeToAll));
+        LayoutStateChanged?.Invoke();
     }
 
     /// <summary>選択中タブのセッションだけを表示する。Hidden（Collapsed でなく）はレイアウトサイズを
@@ -517,6 +522,7 @@ public sealed class SessionManager
         SyncSessionVisibility(target); // 最初のタブは Items.Add 時点で自動選択され SelectionChanged が来ないため明示同期
         UpdatePaneChrome(target);
         SessionsChanged?.Invoke();
+        LayoutStateChanged?.Invoke();
 
         session.Start(info);
     }
@@ -645,6 +651,7 @@ public sealed class SessionManager
         }
         _mru.Remove(tab);
         SessionsChanged?.Invoke();
+        LayoutStateChanged?.Invoke();
     }
 
     /// <summary>アクティブペインの選択中タブを閉じる（Ctrl+W）。</summary>
@@ -815,6 +822,7 @@ public sealed class SessionManager
         finally { _reordering = false; }
         ActivatePane(pane);
         FocusSelected(pane);
+        LayoutStateChanged?.Invoke();
     }
 
     /// <summary>アクティブタブを同じペイン内で左右へ移動する。</summary>
@@ -847,7 +855,9 @@ public sealed class SessionManager
     /// <summary>アクティブペインを囲む境界をキーボードで動かす（Ctrl+Alt+Shift+矢印。1px のスプリッターは掴みにくいため）。</summary>
     public void NudgeActiveDivider(SplitDirection direction, double delta)
     {
-        if (_layout.NudgeDivider(ResolveActivePane().Id, direction, delta)) Relayout();
+        if (!_layout.NudgeDivider(ResolveActivePane().Id, direction, delta)) return;
+        Relayout();
+        LayoutStateChanged?.Invoke();
     }
 
     /// <summary>アクティブペインの選択中セッションへキーボードフォーカスを移す。</summary>

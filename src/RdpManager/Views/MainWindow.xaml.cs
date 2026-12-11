@@ -68,6 +68,14 @@ public partial class MainWindow : Window
             ? Vm.BuildLaunchInfo(n) : null;
         _sessions.SessionsChanged += UpdateSessionCount;
         _sessions.SessionNotification += OnSessionNotification;
+        // クラッシュや強制終了でも直前の状態を復元できるよう、変更のたびに保存する（連続する変更はまとめる）
+        _autoSave.Tick += (_, _) => { _autoSave.Stop(); SaveOpenSessions(); };
+        _sessions.LayoutStateChanged += () =>
+        {
+            if (!_autoSaveEnabled) return;
+            _autoSave.Stop();
+            _autoSave.Start();
+        };
         // コントロールは全画面状態になった時点でキーフックを入れるため、そのたびに自分のフックを先頭へ入れ直す
         _sessions.FullscreenStateSynced += () => { if (IsActive) _fsKeyHook?.Install(); };
         Activated += (_, _) =>
@@ -149,7 +157,13 @@ public partial class MainWindow : Window
     private void OnLoadedRestore(object sender, RoutedEventArgs e)
     {
         Loaded -= OnLoadedRestore;
-        if (!App.Settings.RestoreSessions) return;
+        if (App.Settings.RestoreSessions) RestoreLastSessions();
+        // 復元の途中経過で保存済みの状態を上書きしないよう、復元後に有効化する
+        _autoSaveEnabled = true;
+    }
+
+    private void RestoreLastSessions()
+    {
         // 分割構成ごと復元する（各ペインを空で作り、ペイン順に保存したセッションを開いてから空ペインを畳む）
         var (layout, panes) = App.Settings.SessionsToRestore();
         _sessions.RestoreLayout(layout);
@@ -176,16 +190,27 @@ public partial class MainWindow : Window
             return;
         }
 
-        // ペインごとに保存し、次回起動時に分割構成ごと再現する
-        var (paneLayout, paneIds) = _sessions.SaveLayout();
-        App.Settings.SaveOpenSessions(paneLayout, paneIds);
+        // この後のセッションを閉じる操作で、空の状態が保存されないようにする
+        _autoSaveEnabled = false;
+        _autoSave.Stop();
         SaveWindowBounds();
-        App.Settings.Save();
+        SaveOpenSessions();
 
         // 各セッションを正規の手順で閉じる（切断 + PostCommand 実行）
         foreach (var tab in tabs)
             if (SessionManager.SessionOf(tab) is { } s)
                 _sessions.CloseSession(tab, s);
+    }
+
+    private readonly System.Windows.Threading.DispatcherTimer _autoSave = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private bool _autoSaveEnabled;
+
+    /// <summary>ペインごとの接続と分割構成を保存し、次回起動時に分割構成ごと再現できるようにする。</summary>
+    private void SaveOpenSessions()
+    {
+        var (paneLayout, paneIds) = _sessions.SaveLayout();
+        App.Settings.SaveOpenSessions(paneLayout, paneIds);
+        App.Settings.Save();
     }
 
     private void OnToggleRestoreSessions(object sender, RoutedEventArgs e)
